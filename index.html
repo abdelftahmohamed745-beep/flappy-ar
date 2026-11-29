@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>طيّار — دوس واطير</title>
+<meta name="description" content="لعبة طيران بضغطة واحدة: دوس تطلع، عدّي بين الصخور، واجمع أعلى نتيجة.">
+<meta name="theme-color" content="#cdeafd">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23cdeafd'/%3E%3Cpath d='M20 55l55-25-18 45-10-16z' fill='%23ff7a59'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{--sky1:#cdeafd;--sky2:#f8e3c8;--ink:#2b3a45;--pad:clamp(12px,3.6vw,20px)}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%}
+  body{min-height:100dvh;display:flex;flex-direction:column;overflow:hidden;font-family:'Tajawal',system-ui,sans-serif;color:var(--ink);
+    background:linear-gradient(180deg,var(--sky1),var(--sky2))}
+  header{padding:calc(var(--pad) + env(safe-area-inset-top)) var(--pad) 0;display:flex;justify-content:space-between;align-items:flex-start;position:relative;z-index:4}
+  .brand{font-family:'Lalezar',serif;font-size:19px}
+  .brand small{display:block;font-family:'Tajawal',sans-serif;font-size:10.5px;color:#5d7688}
+  .scores{display:flex;gap:7px}
+  .sc{background:rgba(255,255,255,.65);border:1px solid rgba(43,58,69,.12);border-radius:11px;padding:5px 12px;text-align:center;min-width:58px;backdrop-filter:blur(4px)}
+  .sc small{display:block;font-size:8.5px;color:#6b8294}
+  .sc span{display:block;font-family:'Lalezar',serif;font-size:17px;line-height:1.2}
+  main{flex:1;position:relative}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;z-index:5;
+    background:rgba(205,234,253,.82);backdrop-filter:blur(3px);transition:opacity .25s}
+  .overlay.hide{opacity:0;pointer-events:none}
+  .overlay h1{font-family:'Lalezar',serif;font-size:30px;margin:0 0 6px;color:#1f3542}
+  .overlay p{font-size:13px;color:#4f6a7c;line-height:1.8;margin:0 0 18px;max-width:250px}
+  .btn{border:0;border-radius:14px;padding:14px 30px;font-family:inherit;font-weight:700;font-size:15px;cursor:pointer;background:#ff7a59;color:#fff;box-shadow:0 12px 24px -12px rgba(255,122,89,.9)}
+  .btn:active{transform:scale(.98)}
+  .medal{font-family:'Lalezar',serif;font-size:15px;color:#b06a2c;margin-bottom:6px}
+  footer{text-align:center;font-size:10px;color:#7b93a3;padding:0 16px calc(8px + env(safe-area-inset-bottom));position:relative;z-index:4}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">طيّار<small>دوس واطير</small></div>
+  <div class="scores">
+    <div class="sc"><small>النقاط</small><span id="score">0</span></div>
+    <div class="sc"><small>أفضل</small><span id="best">0</span></div>
+  </div>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+  <div class="overlay" id="overlay">
+    <div>
+      <div class="medal" id="medal"></div>
+      <h1 id="ovTitle">طيّار</h1>
+      <p id="ovText">دوس في أي مكان في الشاشة عشان تطير. عدّي بين الصخور من غير ما تلمسها.</p>
+      <button class="btn" id="startBtn" type="button">يلا نطير</button>
+    </div>
+  </main>
+</div>
+<footer>ضغطة واحدة · الجاذبية بتعمل الباقي</footer>
+
+<script>
+(() => {
+  'use strict';
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const overlay = document.getElementById('overlay'), ovTitle = document.getElementById('ovTitle'), ovText = document.getElementById('ovText'), startBtn = document.getElementById('startBtn'), medalEl = document.getElementById('medal');
+  const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+  let W = 0, H = 0, bird, pipes, score = 0, best = 0, state = 'menu', t = 0, last = 0, ground = 0, clouds = [], trail = [], flash = 0;
+  const GRAV = 1500, JUMP = -420, PIPE_W = 58, GAP = 158, SPEED = 148;
+  try{ best = Number(localStorage.getItem('flyer.best')||0)||0; }catch(e){}
+  bestEl.textContent = best;
+
+  function fit(){
+    const r = cv.getBoundingClientRect();
+    const d = Math.min(devicePixelRatio||1, 2);
+    W = r.width; H = r.height;
+    cv.width = W*d; cv.height = H*d;
+    ctx.setTransform(d,0,0,d,0,0);
+    ground = H - 54;
+  }
+
+  function reset(){
+    bird = {x: W*0.28, y: H*0.42, vy: 0, r: 13, rot: 0};
+    pipes = []; score = 0; scoreEl.textContent = '0'; trail = []; flash = 0;
+    clouds = Array.from({length:5}, () => ({x: Math.random()*W, y: 40 + Math.random()*(H*0.45), s: 0.6 + Math.random()*0.8, v: 8 + Math.random()*10}));
+    for(let i=0;i<3;i++) addPipe(W + 120 + i*190);
+    state = 'play';
+  }
+  function addPipe(x){
+    const margin = 70;
+    const gap = Math.max(128, GAP - Math.min(40, score*2));
+    const top = margin + Math.random()*(ground - margin*2 - gap);
+    pipes.push({x, top, gap, passed: false});
+  }
+
+  let ac = null;
+  function tone(f,d,type){ try{ ac = ac || new (window.AudioContext||window.webkitAudioContext)(); const tt = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type||'sine'; o.frequency.setValueAtTime(f,tt); g.gain.setValueAtTime(.0001,tt); g.gain.exponentialRampToValueAtTime(.08,tt+.008); g.gain.exponentialRampToValueAtTime(.0001,tt+d);
+    o.connect(g).connect(ac.destination); o.start(tt); o.stop(tt+d+.02); }catch(e){} }
+  const buzz = p => { if(navigator.vibrate) try{ navigator.vibrate(p); }catch(e){} };
+
+  function flap(){
+    if(state === 'menu' || state === 'over'){ return; }
+    bird.vy = JUMP;
+    tone(620, .07, 'triangle'); buzz(6);
+  }
+
+  function die(){
+    state = 'over'; flash = 1;
+    tone(200,.25,'sawtooth'); buzz([40,50,40]);
+    if(score > best){ best = score; bestEl.textContent = best; try{ localStorage.setItem('flyer.best', String(best)); }catch(e){} }
+    medalEl.textContent = score >= 30 ? '🏅 محترف' : score >= 15 ? '🎖 كويس جدًا' : score >= 5 ? '👏 بداية حلوة' : '';
+    ovTitle.textContent = 'خبطة!';
+    ovText.textContent = `عملت ${score} نقطة. أفضل نتيجة ليك ${best}.`;
+    startBtn.textContent = 'طير تاني';
+    setTimeout(() => overlay.classList.remove('hide'), 380);
+  }
+
+  function update(dt){
+    if(state !== 'play'){ return; }
+    t += dt;
+    bird.vy += GRAV*dt;
+    bird.y += bird.vy*dt;
+    bird.rot = Math.max(-.5, Math.min(1.2, bird.vy/900));
+    if(bird.y - bird.r < 0){ bird.y = bird.r; bird.vy = 0; }
+    if(bird.y + bird.r > ground){ bird.y = ground - bird.r; die(); return; }
+    trail.push({x: bird.x, y: bird.y});
+    if(trail.length > 14) trail.shift();
+
+    pipes.forEach(p => p.x -= SPEED*dt);
+    if(pipes.length && pipes[0].x < -PIPE_W - 10) pipes.shift();
+    if(pipes.length && pipes[pipes.length-1].x < W - 190) addPipe(pipes[pipes.length-1].x + 190);
+
+    for(const p of pipes){
+      const inX = bird.x + bird.r > p.x && bird.x - bird.r < p.x + PIPE_W;
+      if(inX && (bird.y - bird.r < p.top || bird.y + bird.r > p.top + p.gap)){ die(); return; }
+      if(!p.passed && p.x + PIPE_W < bird.x - bird.r){
+        p.passed = true; score++; scoreEl.textContent = score;
+        tone(880, .06, 'triangle');
+      }
+    }
+    clouds.forEach(c => { c.x -= c.v*dt; if(c.x < -80) { c.x = W + 60; c.y = 40 + Math.random()*(H*0.45); } });
+    if(flash > 0) flash = Math.max(0, flash - dt*3);
+  }
+
+  function draw(){
+    // sky
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, '#cdeafd'); g.addColorStop(.6, '#e8f2f7'); g.addColorStop(1, '#f8e3c8');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // sun
+    ctx.save(); ctx.globalAlpha = .5; ctx.fillStyle = '#ffd9a0';
+    ctx.beginPath(); ctx.arc(W*0.78, H*0.16, 46, 0, Math.PI*2); ctx.fill(); ctx.restore();
+    // clouds
+    clouds.forEach(c => {
+      ctx.save(); ctx.globalAlpha = .55; ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.ellipse(c.x, c.y, 34*c.s, 14*c.s, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(c.x+22*c.s, c.y+4*c.s, 24*c.s, 11*c.s, 0, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    });
+    // pipes
+    pipes.forEach(p => {
+      const grad = ctx.createLinearGradient(p.x,0,p.x+PIPE_W,0);
+      grad.addColorStop(0,'#6f8f6a'); grad.addColorStop(.45,'#8fb287'); grad.addColorStop(1,'#5d7a58');
+      ctx.fillStyle = grad;
+      ctx.fillRect(p.x, 0, PIPE_W, p.top);
+      ctx.fillRect(p.x, p.top + p.gap, PIPE_W, ground - (p.top + p.gap));
+      ctx.fillStyle = 'rgba(0,0,0,.12)';
+      ctx.fillRect(p.x + PIPE_W - 8, 0, 8, p.top);
+      ctx.fillRect(p.x + PIPE_W - 8, p.top + p.gap, 8, ground - (p.top + p.gap));
+    });
+    // ground
+    ctx.fillStyle = '#e8cfa8'; ctx.fillRect(0, ground, W, H - ground);
+    ctx.fillStyle = '#d9bb8d'; ctx.fillRect(0, ground, W, 4);
+    // trail
+    trail.forEach((p,i) => { ctx.globalAlpha = (i/trail.length)*.25; ctx.fillStyle = '#ff7a59';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fill(); });
+    ctx.globalAlpha = 1;
+    // bird
+    if(bird){
+      ctx.save();
+      ctx.translate(bird.x, bird.y); ctx.rotate(bird.rot);
+      ctx.fillStyle = '#ff7a59';
+      ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(10, -9); ctx.lineTo(14, 0); ctx.lineTo(10, 9); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffb199'; ctx.beginPath(); ctx.moveTo(-2,-2); ctx.lineTo(8,-12); ctx.lineTo(12,-4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#2b3a45'; ctx.beginPath(); ctx.arc(7,-2,2.2,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+    if(flash > 0){ ctx.fillStyle = `rgba(255,122,89,${flash*.35})`; ctx.fillRect(0,0,W,H); }
+  }
+
+  function loop(now){
+    if(!last) last = now;
+    const dt = Math.min(.032, (now - last)/1000); last = now;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+
+  function tapStart(){
+    if(state === 'play'){ flap(); return; }
+    overlay.classList.add('hide');
+    reset();
+    setTimeout(flap, 60);
+  }
+  document.getElementById('startBtn').addEventListener('click', e => { e.stopPropagation(); tapStart(); });
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); if(state === 'play') flap(); else if(state === 'over') tapStart(); });
+  document.addEventListener('keydown', e => { if(e.code === 'Space' || e.code === 'ArrowUp'){ e.preventDefault(); if(state === 'play') flap(); } });
+  window.addEventListener('resize', () => fit());
+  window.__fly = () => ({state, score, bird});
+  fit(); bird = {x: W*0.28, y: H*0.42, vy:0, r:13, rot:0}; pipes = []; requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
